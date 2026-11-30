@@ -7,8 +7,6 @@ import torch
 import torch.nn as nn
 from torch.nn import functional as F
 
-import tiktoken
-
 @dataclass # dataclass - Python build constructor automatically (like self.block_size = block_size...)
 class GPTConfig:
     block_size: int = 1024  
@@ -91,6 +89,16 @@ class GPT(nn.Module):
         # (as in GPT-2 and "Attention Is All You Need"); saves 50257*768 ≈ 38.6M params
         self.transformer.wte.weight = self.lm_head.weight
 
+        self.apply(self._init_weights)
+
+    def _init_weights(self, module):
+        if isinstance(module, nn.Linear):
+            torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
+            if module.bias is not None:
+                torch.nn.init.zeros_(module.bias)
+        elif isinstance(module, nn.Embedding):
+            torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
+
     def forward(self, idx, targets=None):
         B, T = idx.size()
         assert T <= self.config.block_size, f"sequence length {T} exceeds block_size {self.config.block_size}"
@@ -108,7 +116,6 @@ class GPT(nn.Module):
         logits = self.lm_head(x) # (B, T, vocab_size)
         loss = None
         if targets is not None:
-            # flatten to (B*T, vocab_size) and (B*T,) for cross-entropy
             loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
         return logits, loss
 
@@ -167,6 +174,36 @@ class GPT(nn.Module):
 
         return model
 
+# ----------------------------------------------------
+import tiktoken
+
+class DataLoaderLite:
+    def __init__(self, B, T):
+        self.B = B
+        self.T = T
+
+        # at init load tokens from disc and store them in memory
+        with open('data/input.txt', 'r') as f:
+            text = f.read()
+        enc = tiktoken.get_encoding('gpt2')
+        tokens = enc.encode(text)
+        self.tokens = torch.tensor(tokens)
+        print(f"Loaded {len(tokens)} tokens")
+        print(f"1 epoch = {len(self.tokens) // (self.B * self.T)} batches")
+
+        # state
+        self.current_position = 0
+
+    def next_batch(self):
+        B, T = self.B, self.T
+        buf = self.tokens[self.current_position : self.current_position + B * T + 1]
+        x = buf[:-1].view(B, T) # inputs
+        y = buf[1:].view(B, T) # targets
+        self.current_position += B * T
+        if self.current_position + (B*T + 1) > len(self.tokens):
+            self.current_position = 0
+        return x, y
+
 # --------------------------------------------------
 device = 'cpu'
 if torch.cuda.is_available():
@@ -175,13 +212,29 @@ elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
     device = 'mps'
 print(f"using device: {device}")
 
+train_loader = DataLoaderLite(B=4, T=32)
+
+# get logits
+model = GPT(GPTConfig())
+model.to(device)
+
+# optimize!
+optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
+for i in range(50):
+    x, y  = train_loader.next_batch()
+    x, y = x.to(device), y.to(device)
+    optimizer.zero_grad()
+    logits, loss = model(x, y)
+    loss.backward()
+    optimizer.step()
+    print(f"Step {i} | Loss: {loss.item():.4f}")
+
+import sys; sys.exit(0)
+
+# prefix tokens
+model.eval()
 num_return_sequences = 5
 max_length = 30
-
-# model = GPT.from_pretrained('gpt2')
-model = GPT(GPTConfig())
-model.eval()
-model.to(device)
 
 # encode the prompt and repeat it for each sequence
 enc = tiktoken.get_encoding("gpt2")
