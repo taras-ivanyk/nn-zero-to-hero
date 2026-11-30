@@ -10,7 +10,7 @@ From-scratch implementations of neural networks and language models in Python an
 | [`02-makemore`](02-makemore/) | character-level models: bigram, MLP, BatchNorm MLP, manual backprop, WaveNet | embeddings, cross-entropy, initialisation, BatchNorm, hand-derived gradients, hierarchical context | Done |
 | [`03-gpt`](03-gpt/) | character-level GPT on Tiny Shakespeare | causal self-attention, multi-head attention, residual blocks, LayerNorm, dropout | Done |
 | [`04-tokenizer`](04-tokenizer/) | byte-level BPE, with and without the GPT-4 regex split | UTF-8 bytes, merge training, encode/decode, pre-tokenisation | Done |
-| [`05-gpt2-124m`](05-gpt2-124m/) | GPT-2 small, FineWeb-Edu training, HellaSwag eval | weight tying, mixed precision, FlashAttention, gradient accumulation, DDP | In progress |
+| [`05-gpt2-124m`](05-gpt2-124m/) | GPT-2 small, FineWeb-Edu training, HellaSwag eval | weight tying, mixed precision, FlashAttention, gradient accumulation, DDP, Muon (planned) | In progress |
 
 ## Highlights
 

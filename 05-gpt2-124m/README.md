@@ -4,6 +4,8 @@
 
 Goal: implement GPT-2 small from scratch in PyTorch, verify it against the OpenAI weights, train it on the FineWeb-Edu 10B-token sample and evaluate it on HellaSwag, following Karpathy's [Let's reproduce GPT-2 (124M)](https://youtu.be/l8pRSuU81PU) and [build-nanogpt](https://github.com/karpathy/build-nanogpt).
 
+Next goal after the reproduction: match or beat the HellaSwag score of Karpathy's 10B-token run while training on ~4B tokens, using the Muon optimizer.
+
 | File | Purpose |
 |---|---|
 | `model.py` | GPT-2 model, weight loading from Hugging Face, optimizer setup |
