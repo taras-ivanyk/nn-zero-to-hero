@@ -313,10 +313,10 @@ for step in range(max_steps):
     optimizer.step()
     torch.cuda.synchronize()
     t1 = time.time()
-    dt = (t1 - t0) * 1000 # time diff in miliseconds
+    dt = t1 - t0 # time diff in seconds
     tokens_processed = train_loader.B * train_loader.T * grad_acum_steps
     tokens_per_sec = tokens_processed / dt
-    print(f"step {step} | loss: {loss_acum.item():.4f} | lr: {lr:.6f} | norm: {norm:.4f} | time: {dt:.2f}ms | tokens/sec: {tokens_per_sec:.2f}")
+    print(f"step {step} | loss: {loss_acum.item():.4f} | lr: {lr:.6f} | norm: {norm:.4f} | time: {dt*1000:.2f}ms | tokens/sec: {tokens_per_sec:.2f}")
 
 import sys; sys.exit(0)
 
