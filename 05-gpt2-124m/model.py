@@ -291,6 +291,7 @@ optimizer=model.configure_optimizers(weight_decay=0.1, learning_rate=max_lr, dev
 for step in range(max_steps):
     t0 = time.time()
     optimizer.zero_grad()
+    loss_acum = 0.0
     for micro_step in range(grad_acum_steps):
         x, y  = train_loader.next_batch()
         x, y = x.to(device), y.to(device)
