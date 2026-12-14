@@ -30,11 +30,6 @@ runs/
 .idea/
 .vscode/
 
-# Private notes
-instructions.md
-CURSOR_INSTRUCTIONS.md
-GPT_REPRODUCING_INSTRUCTIONS.md
-
 play.ipynb
 
 # Environtment 
