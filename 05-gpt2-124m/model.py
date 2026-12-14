@@ -224,8 +224,9 @@ class DataLoaderLite:
         enc = tiktoken.get_encoding('gpt2')
         tokens = enc.encode(text)
         self.tokens = torch.tensor(tokens)
-        print(f"Loaded {len(tokens)} tokens")
-        print(f"1 epoch = {len(self.tokens) // (self.B * self.T)} batches")
+        if process_rank == 0: # with DDP every process builds its own loader, so print only once
+            print(f"Loaded {len(tokens)} tokens")
+            print(f"1 epoch = {len(self.tokens) // (self.B * self.T)} batches")
 
         # state
         self.current_position = self.B * self.T * self.process_rank # each process starts at a different offset
