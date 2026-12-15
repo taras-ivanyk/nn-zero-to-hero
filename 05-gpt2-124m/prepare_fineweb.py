@@ -1,41 +1,97 @@
-"""Download FineWeb-Edu (sample-10BT), tokenize with the GPT-2 encoding and write uint16 shards.
-
-Scaffold only. Output: <out-dir>/edufineweb_{val,train}_000000.npy, ...
+"""
+FineWeb-Edu dataset (for pretraining)
+https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu
+Downloads and tokenizes the data and saves data shards to disk.
+Run simply as:
+$ python prepare_fineweb.py
+Will save shards to data/edu_fineweb10B/ next to this script.
 The first shard is the validation shard.
+
+Adapted from fineweb.py in Karpathy's build-nanogpt:
+https://github.com/karpathy/build-nanogpt
 """
 
-from __future__ import annotations
-
-import argparse
-from pathlib import Path
-
+import os
+import multiprocessing as mp
 import numpy as np
+import tiktoken
+from datasets import load_dataset # pip install datasets
+from tqdm import tqdm # pip install tqdm
 
+# ------------------------------------------
+local_dir = os.path.join("data", "edu_fineweb10B")
+remote_name = "sample-10BT"
+shard_size = int(1e8) # 100M tokens per shard, total of 100 shards
+max_shards = None # quick test: e.g. 2 with shard_size = int(1e6), then set back to None
 
-def tokenize(doc: dict) -> np.ndarray:
-    """<|endoftext|> followed by the document's GPT-2 tokens, as uint16."""
-    raise NotImplementedError
+# init the tokenizer (at module level, so every worker process has it)
+enc = tiktoken.get_encoding("gpt2")
+eot = enc._special_tokens['<|endoftext|>'] # end of text token
+def tokenize(doc):
+    # tokenizes a single document and returns a numpy array of uint16 tokens
+    tokens = [eot] # the special <|endoftext|> token delimits all documents
+    tokens.extend(enc.encode_ordinary(doc["text"]))
+    tokens_np = np.array(tokens)
+    assert (0 <= tokens_np).all() and (tokens_np < 2**16).all(), "token dictionary too large for uint16"
+    tokens_np_uint16 = tokens_np.astype(np.uint16)
+    return tokens_np_uint16
 
+def write_datafile(filename, tokens_np):
+    np.save(filename, tokens_np)
 
-def write_shard(path: Path, tokens: np.ndarray) -> None:
-    raise NotImplementedError
+def main():
+    # create the cache the local directory if it doesn't exist yet
+    DATA_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), local_dir)
+    os.makedirs(DATA_CACHE_DIR, exist_ok=True)
 
+    # stream the dataset: documents are read as they download, without a full copy on disk
+    fw = load_dataset("HuggingFaceFW/fineweb-edu", name=remote_name, split="train", streaming=True)
 
-def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--out-dir", type=Path, default=Path("data/edu_fineweb10B"))
-    p.add_argument("--remote-name", default="sample-10BT")
-    p.add_argument("--shard-size", type=int, default=100_000_000, help="tokens per shard")
-    p.add_argument("--num-proc", type=int, default=None, help="tokenizer worker processes")
-    return p.parse_args()
+    # tokenize all documents and write output shards, each of shard_size tokens (last shard has remainder)
+    nprocs = max(1, len(os.sched_getaffinity(0))//2) # CPUs this process may use, not all CPUs of the host
+    with mp.Pool(nprocs) as pool:
+        shard_index = 0
+        # preallocate buffer to hold current shard
+        all_tokens_np = np.empty((shard_size,), dtype=np.uint16)
+        token_count = 0
+        progress_bar = None
+        for tokens in pool.imap(tokenize, fw, chunksize=16):
 
+            # start the progress bar of a new shard, counting the leftovers already in it
+            if progress_bar is None:
+                progress_bar = tqdm(total=shard_size, initial=token_count, unit="tokens", desc=f"Shard {shard_index}")
 
-def main() -> None:
-    args = parse_args()
-    # TODO: load_dataset("HuggingFaceFW/fineweb-edu", name=args.remote_name, split="train"),
-    # tokenize in a multiprocessing pool, fill fixed-size buffers, write each full shard.
-    raise NotImplementedError
+            # is there enough space in the current shard for the new tokens?
+            if token_count + len(tokens) < shard_size:
+                # simply append tokens to current shard
+                all_tokens_np[token_count:token_count+len(tokens)] = tokens
+                token_count += len(tokens)
+                progress_bar.update(len(tokens))
+            else:
+                # write the current shard and start a new one
+                split = "val" if shard_index == 0 else "train"
+                filename = os.path.join(DATA_CACHE_DIR, f"edufineweb_{split}_{shard_index:06d}")
+                # split the document into whatever fits in this shard; the remainder goes to next one
+                remainder = shard_size - token_count
+                progress_bar.update(remainder)
+                progress_bar.close()
+                progress_bar = None
+                all_tokens_np[token_count:token_count+remainder] = tokens[:remainder]
+                write_datafile(filename, all_tokens_np)
+                shard_index += 1
+                if max_shards is not None and shard_index >= max_shards:
+                    return
+                # populate the next shard with the leftovers of the current doc
+                all_tokens_np[0:len(tokens)-remainder] = tokens[remainder:]
+                token_count = len(tokens)-remainder
 
+        # write any remaining tokens as the last shard
+        if progress_bar is not None:
+            progress_bar.close()
+        if token_count != 0:
+            split = "val" if shard_index == 0 else "train"
+            filename = os.path.join(DATA_CACHE_DIR, f"edufineweb_{split}_{shard_index:06d}")
+            write_datafile(filename, all_tokens_np[:token_count])
 
 if __name__ == "__main__":
     main()
