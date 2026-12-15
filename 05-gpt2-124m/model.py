@@ -1,14 +1,13 @@
 """GPT-2 (124M) model."""
-
-from dataclasses import dataclass
+import os
 import math
 import time
-import os
 import inspect
-
+from dataclasses import dataclass
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
+# -----------------------------------------------------------------------------
 
 @dataclass # dataclass - Python build constructor automatically (like self.block_size = block_size...)
 class GPTConfig:
@@ -302,10 +301,10 @@ total_batch_size = 524288 # 2**19, ~0.5M, in number of tokens
 B = 64 # micro batch size
 T = 1024 # sequence length
 assert total_batch_size % (B * T * ddp_world_size) == 0, "make sure total_batch_size is divisible by B * T * ddp_world_size"
-grad_acum_steps = total_batch_size // (B * T * ddp_world_size) 
+grad_accum_steps = total_batch_size // (B * T * ddp_world_size) 
 if master_process:
     print(f"total desired batch size = {total_batch_size}")
-    print(f"=> calculated gradient accumulation steps = {grad_acum_steps}")
+    print(f"=> calculated gradient accumulation steps = {grad_accum_steps}")
 
 train_loader = DataLoaderLite(B=B, T=T, process_rank=ddp_rank, num_processes=ddp_world_size, split="train")
 
@@ -343,39 +342,38 @@ optimizer = raw_model.configure_optimizers(weight_decay=0.1, learning_rate=max_l
 for step in range(max_steps):
     t0 = time.time()
     optimizer.zero_grad()
-    loss_acum = 0.0
-    for micro_step in range(grad_acum_steps):
-        x, y  = train_loader.next_batch()
+    loss_accum = 0.0
+    for micro_step in range(grad_accum_steps):
+        x, y = train_loader.next_batch()
         x, y = x.to(device), y.to(device)
+        # added after video, this field is also used by the forward pass.
         if ddp:
-            # sync gradients only on the last micro step; must be set before the forward pass, DDP reads it there too
-            model.require_backward_grad_sync = (micro_step == grad_acum_steps - 1)
-        with torch.autocast(device_type=device_type, dtype = torch.bfloat16):
+            model.require_backward_grad_sync = (micro_step == grad_accum_steps - 1)
+        with torch.autocast(device_type=device_type, dtype=torch.bfloat16):
             logits, loss = model(x, y)
-        # we have to scale the loss to accound for gradient accumulation, 
-        # because the gradients just add on each succesive backward().
-        # addition of gradients corresponds to a SUM in the objective,
-        # but instead of a SUM we want MEAN. Scale the loss here, so it comes out right.
-
-        loss = loss / grad_acum_steps
-        loss_acum += loss.detach()
+        # we have to scale the loss to account for gradient accumulation,
+        # because the gradients just add on each successive backward().
+        # addition of gradients corresponds to a SUM in the objective, but
+        # instead of a SUM we want MEAN. Scale the loss here so it comes out right
+        loss = loss / grad_accum_steps
+        loss_accum += loss.detach()
         loss.backward()
     if ddp:
-        dist.all_reduce(loss_acum, op=dist.ReduceOp.AVG)
+        dist.all_reduce(loss_accum, op=dist.ReduceOp.AVG)
     norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-    # determine and set the learning step for this iteration
+    # determine and set the learning rate for this iteration
     lr = get_lr(step)
     for param_group in optimizer.param_groups:
         param_group['lr'] = lr
     optimizer.step()
     if device_type == "cuda":
-        torch.cuda.synchronize()
+        torch.cuda.synchronize() # wait for the GPU to finish work
     t1 = time.time()
-    dt = t1 - t0 # time diff in seconds
-    tokens_processed = B * T * grad_acum_steps * ddp_world_size
+    dt = t1 - t0 # time difference in seconds
+    tokens_processed = train_loader.B * train_loader.T * grad_accum_steps * ddp_world_size
     tokens_per_sec = tokens_processed / dt
     if master_process:
-        print(f"step {step} | loss: {loss_acum.item():.4f} | lr: {lr:.6f} | norm: {norm:.4f} | time: {dt*1000:.2f}ms | tokens/sec: {tokens_per_sec:.2f}")
+        print(f"step {step:5d} | loss: {loss_accum.item():.6f} | lr {lr:.4e} | norm: {norm:.4f} | dt: {dt*1000:.2f}ms | tok/sec: {tokens_per_sec:.2f}")
 
 if ddp:
     destroy_process_group()
