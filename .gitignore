@@ -34,3 +34,6 @@ play.ipynb
 
 # Environtment 
 .env
+
+# Agent skills (local tooling)
+.agents/
