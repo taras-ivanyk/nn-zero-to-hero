@@ -353,7 +353,8 @@ raw_model = model.module if ddp else model # always contains the "raw" unwrapped
 max_lr = 6e-4
 min_lr = max_lr * 0.1
 warmup_steps = 715
-max_steps = 19073
+max_steps = 19073 # 10B tokens / 524,288 tokens per step; the LR schedule always uses this
+stop_step = 1907 # ~1B tokens (Phase 3): stop early but keep the 10B schedule; set to max_steps for the full run
 def get_lr(it):
     # 1) linear warmup for warmup_steps steps
     if it < warmup_steps:
@@ -378,9 +379,9 @@ log_file = os.path.join(log_dir, f"log.txt")
 with open(log_file, "w") as f: # open for writing to clear the file
     pass
 
-for step in range(max_steps):
+for step in range(stop_step):
     t0 = time.time()
-    last_step = (step == max_steps - 1)
+    last_step = (step == stop_step - 1)
 
     # once in a while evaluate our validation loss
     if step % 100 == 0 or last_step:
